@@ -28,6 +28,7 @@ MAX_PRICE_CENTS = int(os.getenv("TRADE_MAX_PRICE_CENTS", "96"))
 TRADE_COOLDOWN_SECONDS = float(os.getenv("TRADE_COOLDOWN_SECONDS", "60"))
 WINDOW_SECONDS = int(os.getenv("TRADE_WINDOW_SECONDS", "900"))
 EXIT_RETRY_SECONDS = float(os.getenv("EXIT_RETRY_SECONDS", "5"))
+FORCE_EXIT_PRICE_THRESHOLD = float(os.getenv("FORCE_EXIT_PRICE_THRESHOLD", "0.98"))
 
 
 def load_private_key(path: str) -> Any:
@@ -261,6 +262,7 @@ class Trader:
 
         position_key = self._position_key(ticker, side)
         self.last_price_by_market_side[position_key] = float(price)
+        should_force_exit = float(price) >= FORCE_EXIT_PRICE_THRESHOLD
 
         # Hard safety gate for entries: never BUY outside scanner's expiry alert window.
         if isinstance(seconds_until_expiry_value, (int, float)):
@@ -269,10 +271,25 @@ class Trader:
             seconds_until_expiry = seconds_to_next_expiry()
 
         if state == "in_range":
-            self.exit_desired_by_market_side[position_key] = False
+            open_count = await self.sync_position_count(ticker, side)
+            if should_force_exit and open_count > 0:
+                self.exit_desired_by_market_side[position_key] = True
+                force_exit_message = (
+                    f"FORCE EXIT TRIGGERED: {ticker} {side} "
+                    f"price={float(price):.4f} >= threshold={FORCE_EXIT_PRICE_THRESHOLD:.4f}"
+                )
+                print(force_exit_message)
+                try:
+                    asyncio.get_running_loop().create_task(send_signal(force_exit_message))
+                except RuntimeError:
+                    pass
+                await self._ensure_exit_task(ticker=ticker, side=side)
+                return
             if seconds_until_expiry > EXPIRY_ALERT_THRESHOLD_SECONDS:
                 return
-            open_count = await self.sync_position_count(ticker, side)
+            if self.exit_desired_by_market_side.get(position_key, False):
+                await self._ensure_exit_task(ticker=ticker, side=side)
+                return
             if open_count > 0:
                 return
             now = time.time()
