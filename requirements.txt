@@ -1,0 +1,4 @@
+cryptography
+python-telegram-bot
+requests
+websockets
