@@ -131,18 +131,39 @@ class Trader:
             if str(entry_ticker).strip() != target_ticker:
                 continue
             matched = True
+
+            # Prefer explicit side-specific position fields when present.
             if side == "yes":
                 yes_count = self._extract_numeric(
                     entry,
                     ["yes_count", "yes_position", "yes_contracts", "position", "count", "contracts"],
                 )
-                total += yes_count or 0
+                if yes_count is not None:
+                    total += max(0, yes_count)
+                    continue
             else:
                 no_count = self._extract_numeric(
                     entry,
                     ["no_count", "no_position", "no_contracts", "position", "count", "contracts"],
                 )
-                total += no_count or 0
+                if no_count is not None and any(
+                    key in entry for key in ("no_count", "no_position", "no_contracts")
+                ):
+                    total += max(0, no_count)
+                    continue
+
+            # Fallback for net/signed representations:
+            # positive means YES exposure, negative means NO exposure.
+            signed_position = self._extract_numeric(
+                entry,
+                ["position", "net_position", "net_contracts", "contracts", "count"],
+            )
+            if signed_position is None:
+                continue
+            if side == "yes":
+                total += max(0, signed_position)
+            else:
+                total += abs(min(0, signed_position))
 
         if not matched:
             return 0
@@ -199,6 +220,10 @@ class Trader:
         try:
             while self.exit_desired_by_market_side.get(position_key, False):
                 open_count = await self.sync_position_count(ticker, side)
+                cached_count = self.position_count_by_market_side.get(position_key, 0)
+                if open_count <= 0 and cached_count > 0:
+                    # Safety fallback if position endpoint parsing/response is temporarily ambiguous.
+                    open_count = cached_count
                 if open_count <= 0:
                     self.exit_desired_by_market_side[position_key] = False
                     break
