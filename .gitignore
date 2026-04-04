@@ -2,3 +2,4 @@
 .pycache/
 .secrets/
 .venv/
+.DS_Store
