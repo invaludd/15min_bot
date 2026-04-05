@@ -448,6 +448,7 @@ async def handle_market_lifecycle_message(
     command_state: dict[str, int],
     send_lock: asyncio.Lock,
     signal_gate_state: Optional[SignalGateState] = None,
+    signal_handler: Optional[SignalHandler] = None,
 ) -> int:
     ticker = extract_market_ticker(msg)
     if ticker is None:
@@ -496,6 +497,16 @@ async def handle_market_lifecycle_message(
         )
         print(alert_message)
         dispatch_telegram_alert(alert_message)
+        if signal_handler is not None:
+            market_open_signal = {
+                "type": "market_open",
+                "timestamp": timestamp,
+                "ticker": ticker,
+                "source": "market_lifecycle_v2",
+            }
+            maybe_awaitable = signal_handler(market_open_signal)
+            if maybe_awaitable is not None:
+                asyncio.create_task(maybe_awaitable)
 
     return command_state["next_command_id"]
 
@@ -509,6 +520,7 @@ async def market_refresh_loop(
     command_state: dict[str, int],
     send_lock: asyncio.Lock,
     signal_gate_state: Optional[SignalGateState] = None,
+    signal_handler: Optional[SignalHandler] = None,
 ) -> None:
     while True:
         await asyncio.sleep(MARKET_REFRESH_INTERVAL_SECONDS)
@@ -555,6 +567,16 @@ async def market_refresh_loop(
             )
             print(alert_message)
             dispatch_telegram_alert(alert_message)
+            if signal_handler is not None:
+                market_open_signal = {
+                    "type": "market_open",
+                    "timestamp": timestamp,
+                    "ticker": ticker,
+                    "source": "rest_refresh",
+                }
+                maybe_awaitable = signal_handler(market_open_signal)
+                if maybe_awaitable is not None:
+                    asyncio.create_task(maybe_awaitable)
 
 
 async def opportunity_scan_loop(
@@ -696,6 +718,7 @@ async def run_stream(signal_handler: Optional[SignalHandler] = None) -> None:
                         command_state=command_state,
                         send_lock=send_lock,
                         signal_gate_state=signal_gate_state,
+                        signal_handler=signal_handler,
                     )
                 )
 
@@ -728,6 +751,7 @@ async def run_stream(signal_handler: Optional[SignalHandler] = None) -> None:
                                 command_state=command_state,
                                 send_lock=send_lock,
                                 signal_gate_state=signal_gate_state,
+                                signal_handler=signal_handler,
                             )
                 finally:
                     scan_task.cancel()
